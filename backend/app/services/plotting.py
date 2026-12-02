@@ -1,0 +1,320 @@
+from typing import Any
+import numpy as np
+import polars as pl
+from sqlalchemy.orm import Session
+
+from app.models import Node, User
+from app.permissions import require_node_access
+from app.services.tabular import parse_tabular_file
+from app.storage import get_blob_path
+
+PREVIEW_MAX_POINTS = 15_000
+EXPORT_MAX_TOTAL_VERTICES = 50_000
+
+
+def lttb_downsample_indices(x: np.ndarray, y: np.ndarray, threshold: int) -> np.ndarray:
+    n = len(x)
+    if threshold >= n or threshold <= 2:
+        return np.arange(n, dtype=np.int64)
+
+    sampled = np.empty(threshold, dtype=np.int64)
+    sampled[0] = 0
+    sampled[threshold - 1] = n - 1
+
+    bucket_size = (n - 2) / (threshold - 2)
+    a = 0
+
+    for i in range(threshold - 2):
+        avg_start = int(np.floor((i + 1) * bucket_size)) + 1
+        avg_end = int(np.floor((i + 2) * bucket_size)) + 1
+        avg_end = min(avg_end, n)
+        if avg_start >= avg_end:
+            avg_x = x[min(avg_start, n - 1)]
+            avg_y = y[min(avg_start, n - 1)]
+        else:
+            avg_x = float(np.mean(x[avg_start:avg_end]))
+            avg_y = float(np.mean(y[avg_start:avg_end]))
+
+        range_offs = int(np.floor(i * bucket_size)) + 1
+        range_to = int(np.floor((i + 1) * bucket_size)) + 1
+        range_to = min(max(range_to, range_offs + 1), n - 1)
+
+        point_ax = x[a]
+        point_ay = y[a]
+        xs = x[range_offs:range_to]
+        ys = y[range_offs:range_to]
+
+        areas = np.abs((point_ax - avg_x) * (ys - point_ay) - (point_ax - xs) * (avg_y - point_ay))
+        max_rel = int(np.argmax(areas))
+        a = range_offs + max_rel
+        sampled[i + 1] = a
+
+    return sampled
+
+
+def _extract_xy(
+    df: pl.DataFrame,
+    x_col: str | None,
+    y_col: str | None,
+    x_scale: float,
+    x_offset: float,
+    y_scale: float,
+    y_offset: float,
+    rolling_window: int,
+) -> tuple[np.ndarray, np.ndarray, str, str]:
+    if df.width == 0 or df.height == 0:
+        return np.array([], dtype=float), np.array([], dtype=float), x_col or "X", y_col or "Y"
+
+    cols = df.columns
+    eff_x = x_col if (x_col and x_col in cols) else cols[0]
+    eff_y = y_col if (y_col and y_col in cols) else (cols[1] if len(cols) > 1 else cols[0])
+
+    x_series = df[eff_x].cast(pl.Float64, strict=False)
+    y_series = df[eff_y].cast(pl.Float64, strict=False)
+
+    valid_df = pl.DataFrame({"x": x_series, "y": y_series}).drop_nulls()
+    if valid_df.height == 0:
+        return np.array([], dtype=float), np.array([], dtype=float), eff_x, eff_y
+
+    if rolling_window > 1 and valid_df.height >= 2:
+        w = min(rolling_window, valid_df.height)
+        valid_df = valid_df.with_columns(
+            pl.col("y").rolling_mean(window_size=w, min_samples=1, center=True).alias("y")
+        )
+
+    x_arr = valid_df["x"].to_numpy().astype(float) * x_scale + x_offset
+    y_arr = valid_df["y"].to_numpy().astype(float) * y_scale + y_offset
+    mask = np.isfinite(x_arr) & np.isfinite(y_arr)
+    return x_arr[mask], y_arr[mask], eff_x, eff_y
+
+
+def _compute_distribution(y: np.ndarray, bins: int = 30) -> tuple[dict[str, Any], dict[str, Any], list[float]]:
+    if len(y) == 0:
+        return (
+            {"edges": [], "centers": [], "counts": [], "density": []},
+            {"count": 0, "min": None, "q1": None, "median": None, "q3": None, "max": None, "mean": None, "std": None},
+            [],
+        )
+    safe_bins = max(2, min(bins, 200))
+    counts, edges = np.histogram(y, bins=safe_bins)
+    densities, _ = np.histogram(y, bins=edges, density=True)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    q1, med, q3 = np.percentile(y, [25, 50, 75])
+    summary = {
+        "count": int(len(y)),
+        "min": float(np.min(y)),
+        "q1": float(q1),
+        "median": float(med),
+        "q3": float(q3),
+        "max": float(np.max(y)),
+        "mean": float(np.mean(y)),
+        "std": float(np.std(y, ddof=0)),
+    }
+    # Sample up to 4000 points deterministically for violin KDE rendering
+    if len(y) <= 4000:
+        sample = y.tolist()
+    else:
+        idx = np.linspace(0, len(y) - 1, 4000, dtype=np.int64)
+        sample = y[idx].tolist()
+    hist = {
+        "edges": edges.tolist(),
+        "centers": centers.tolist(),
+        "counts": [int(c) for c in counts.tolist()],
+        "density": [float(d) if np.isfinite(d) else 0.0 for d in densities.tolist()],
+    }
+    return hist, summary, sample
+
+
+def query_plot_data(db: Session, user: User, payload: dict[str, Any]) -> dict[str, Any]:
+    mode = payload.get("mode", "preview")
+    series_reqs: list[dict[str, Any]] = payload.get("series") or []
+    group_reqs: list[dict[str, Any]] = payload.get("groups") or []
+
+    # Cache parsed files per (node_id, block_index) within this request
+    parsed_cache: dict[tuple[int, int], Any] = {}
+    node_cache: dict[int, Node] = {}
+
+    raw_series_map: dict[str, dict[str, Any]] = {}
+    total_line_points = 0
+    line_series_ids: list[str] = []
+
+    for req in series_reqs:
+        sid = req["series_id"]
+        nid = int(req["node_id"])
+        block_index = int(req.get("block_index", 0))
+
+        if nid not in node_cache:
+            node, _, _ = require_node_access(db, user, nid, min_role="viewer")
+            node_cache[nid] = node
+        node = node_cache[nid]
+
+        cache_key = (nid, block_index)
+        if cache_key not in parsed_cache:
+            blob = get_blob_path(node.storage_key)  # type: ignore[arg-type]
+            parsed_cache[cache_key] = parse_tabular_file(
+                blob,
+                saved_config_json=node.parse_config_json,
+                block_index=block_index,
+            )
+        parsed = parsed_cache[cache_key]
+
+        x_arr, y_arr, eff_x, eff_y = _extract_xy(
+            parsed.df,
+            req.get("x_col"),
+            req.get("y_col"),
+            float(req.get("x_scale", 1.0)),
+            float(req.get("x_offset", 0.0)),
+            float(req.get("y_scale", 1.0)),
+            float(req.get("y_offset", 0.0)),
+            int(req.get("rolling_window", 1)),
+        )
+
+        chart_type = req.get("chart_type", "line")
+        raw_series_map[sid] = {
+            "req": req,
+            "node_name": node.name,
+            "x": x_arr,
+            "y": y_arr,
+            "x_col": eff_x,
+            "y_col": eff_y,
+            "columns": [{"key": c, "label": parsed.column_labels.get(c, c)} for c in parsed.df.columns],
+            "blocks": [{"index": b.index, "label": b.label, "row_count": b.row_count} for b in parsed.blocks],
+            "metadata": parsed.metadata,
+            "chart_type": chart_type,
+        }
+        if chart_type in {"line", "markers", "scatter", "area"}:
+            total_line_points += len(x_arr)
+            line_series_ids.append(sid)
+
+    enabled_groups = {g["group_id"] for g in group_reqs if g.get("enabled", True)}
+    # Compute replica groups on 100% raw data BEFORE downsampling
+    raw_groups: dict[str, dict[str, Any]] = {}
+    for gid in enabled_groups:
+        members = [
+            data
+            for data in raw_series_map.values()
+            if data["req"].get("group_id") == gid and len(data["x"]) > 0
+        ]
+        if not members:
+            continue
+
+        x0 = members[0]["x"]
+        aligned = all(len(m["x"]) == len(x0) and np.allclose(m["x"], x0, rtol=1e-6, atol=1e-9) for m in members[1:])
+
+        if aligned:
+            grid_x = x0
+            y_stack = np.vstack([m["y"] for m in members])
+            interpolated = False
+        else:
+            # Sort each member by x for safe np.interp
+            sorted_members = []
+            for m in members:
+                order = np.argsort(m["x"])
+                sorted_members.append((m["x"][order], m["y"][order]))
+            x_min = max(float(mx[0]) for mx, _ in sorted_members)
+            x_max = min(float(mx[-1]) for mx, _ in sorted_members)
+            if x_min > x_max:
+                # No overlap; fall back to first member range
+                x_min = float(sorted_members[0][0][0])
+                x_max = float(sorted_members[0][0][-1])
+            grid_len = min(max(len(mx) for mx, _ in sorted_members), PREVIEW_MAX_POINTS if mode == "preview" else EXPORT_MAX_TOTAL_VERTICES)
+            grid_len = max(grid_len, 2)
+            grid_x = np.linspace(x_min, x_max, grid_len)
+            y_stack = np.vstack([np.interp(grid_x, mx, my) for mx, my in sorted_members])
+            interpolated = True
+
+        mean_arr = np.mean(y_stack, axis=0)
+        sd_arr = np.std(y_stack, axis=0, ddof=0)
+        raw_groups[gid] = {
+            "x": grid_x,
+            "mean": mean_arr,
+            "sd": sd_arr,
+            "interpolated": interpolated,
+            "replica_count": len(members),
+        }
+        total_line_points += len(grid_x)
+
+    # Determine per-trace budget
+    total_traces = max(1, len(line_series_ids) + len(raw_groups))
+    if mode == "export":
+        if total_line_points <= EXPORT_MAX_TOTAL_VERTICES:
+            budget_per_trace = EXPORT_MAX_TOTAL_VERTICES + 1
+        else:
+            budget_per_trace = max(500, EXPORT_MAX_TOTAL_VERTICES // total_traces)
+    else:
+        budget_per_trace = PREVIEW_MAX_POINTS
+
+    out_series: dict[str, Any] = {}
+    any_downsampled = False
+
+    for sid, data in raw_series_map.items():
+        x_arr: np.ndarray = data["x"]
+        y_arr: np.ndarray = data["y"]
+        chart_type = data["chart_type"]
+        raw_count = int(len(x_arr))
+
+        entry: dict[str, Any] = {
+            "node_name": data["node_name"],
+            "x_col": data["x_col"],
+            "y_col": data["y_col"],
+            "columns": data["columns"],
+            "blocks": data["blocks"],
+            "metadata": data["metadata"],
+            "raw_point_count": raw_count,
+            "downsampled": False,
+        }
+
+        if chart_type in {"histogram", "box", "violin"}:
+            bins = int(data["req"].get("histogram_bins", 30))
+            hist, summary, sample = _compute_distribution(y_arr, bins=bins)
+            entry["histogram"] = hist
+            entry["summary"] = summary
+            entry["sample_y"] = sample
+            entry["x"] = []
+            entry["y"] = []
+        else:
+            if raw_count > budget_per_trace:
+                idx = lttb_downsample_indices(x_arr, y_arr, budget_per_trace)
+                entry["x"] = x_arr[idx].tolist()
+                entry["y"] = y_arr[idx].tolist()
+                entry["downsampled"] = True
+                any_downsampled = True
+            else:
+                entry["x"] = x_arr.tolist()
+                entry["y"] = y_arr.tolist()
+
+        out_series[sid] = entry
+
+    out_groups: dict[str, Any] = {}
+    for gid, gdata in raw_groups.items():
+        gx = gdata["x"]
+        gm = gdata["mean"]
+        gs = gdata["sd"]
+        raw_count = int(len(gx))
+        downsampled = False
+        if raw_count > budget_per_trace:
+            idx = lttb_downsample_indices(gx, gm, budget_per_trace)
+            gx = gx[idx]
+            gm = gm[idx]
+            gs = gs[idx]
+            downsampled = True
+            any_downsampled = True
+
+        out_groups[gid] = {
+            "x": gx.tolist(),
+            "mean": gm.tolist(),
+            "sd": gs.tolist(),
+            "upper": (gm + gs).tolist(),
+            "lower": (gm - gs).tolist(),
+            "interpolated": gdata["interpolated"],
+            "replica_count": gdata["replica_count"],
+            "raw_point_count": raw_count,
+            "downsampled": downsampled,
+        }
+
+    return {
+        "mode": mode,
+        "any_downsampled": any_downsampled,
+        "series": out_series,
+        "groups": out_groups,
+    }

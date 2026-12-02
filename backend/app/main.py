@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db import get_session_factory, init_db
 from app.models import User
-from app.routers import auth, files, tables, users, workspaces
+from app.routers import auth, files, plots, tables, users, workspaces
 from app.security import ensure_user_home, hash_password
 
 
@@ -60,6 +60,7 @@ def create_app() -> FastAPI:
     app.include_router(workspaces.router)
     app.include_router(files.router)
     app.include_router(tables.router)
+    app.include_router(plots.router)
 
     static_dir = Path(__file__).resolve().parent.parent / "static"
     if static_dir.exists() and (static_dir / "index.html").exists():
