@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Check, FileSpreadsheet, Folder, Home, Search, Users, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, CornerLeftUp, FileSpreadsheet, Folder, Home, Search, Users, X } from 'lucide-react';
 import { api } from '../api/client';
-import type { NodeItem, WorkspaceItem } from '../types';
+import type { BreadcrumbItem, NodeItem, WorkspaceItem } from '../types';
 
 interface Props {
   title?: string;
@@ -19,9 +19,12 @@ export const FilePickerModal: React.FC<Props> = ({
   const [workspaces, setWorkspaces] = useState<WorkspaceItem[]>([]);
   const [activeWsId, setActiveWsId] = useState<number | null>(null);
   const [parentId, setParentId] = useState<number | null>(null);
+  const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([]);
   const [search, setSearch] = useState('');
   const [items, setItems] = useState<NodeItem[]>([]);
   const [selected, setSelected] = useState<Map<number, NodeItem>>(new Map());
+
+  const activeWs = workspaces.find((w) => w.id === activeWsId) ?? null;
 
   useEffect(() => {
     api.listWorkspaces().then((ws) => {
@@ -38,13 +41,25 @@ export const FilePickerModal: React.FC<Props> = ({
         q: search.trim() || undefined,
         tabular_only: true,
       })
-      .then((res) => setItems(res.items))
+      .then((res) => {
+        setItems(res.items);
+        setBreadcrumbs(res.breadcrumbs);
+      })
       .catch(() => {});
   }, [activeWsId, parentId, search]);
+
+  const goUpOneLevel = () => {
+    if (breadcrumbs.length >= 2) {
+      setParentId(breadcrumbs[breadcrumbs.length - 2].id);
+    } else {
+      setParentId(null);
+    }
+  };
 
   const toggleItem = (node: NodeItem) => {
     if (node.node_type === 'folder') {
       setParentId(node.id);
+      setSearch('');
       return;
     }
     if (!multi) {
@@ -61,7 +76,7 @@ export const FilePickerModal: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-      <div className="bg-white border border-[#DCE3EB] rounded-lg w-full max-w-2xl h-[72vh] flex flex-col overflow-hidden">
+      <div className="bg-white border border-[#DCE3EB] rounded-lg w-full max-w-2xl h-[74vh] flex flex-col overflow-hidden">
         <div className="px-4 py-3 border-b border-[#DCE3EB] flex items-center justify-between">
           <h3 className="text-sm font-semibold">{title}</h3>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 cursor-pointer">
@@ -77,26 +92,36 @@ export const FilePickerModal: React.FC<Props> = ({
                 onClick={() => {
                   setActiveWsId(ws.id);
                   setParentId(null);
+                  setBreadcrumbs([]);
                   setSearch('');
                 }}
                 className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-xs text-left cursor-pointer ${
-                  activeWsId === ws.id ? 'bg-[#ECFEFF] text-[#0E7490] font-medium' : 'text-[#334155] hover:bg-slate-200/60'
+                  activeWsId === ws.id
+                    ? 'bg-[#ECFEFF] text-[#0E7490] font-medium'
+                    : 'text-[#334155] hover:bg-slate-200/60'
                 }`}
               >
-                {ws.kind === 'private' ? <Home className="w-3.5 h-3.5 shrink-0" /> : <Users className="w-3.5 h-3.5 shrink-0" />}
+                {ws.kind === 'private' ? (
+                  <Home className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Users className="w-3.5 h-3.5 shrink-0" />
+                )}
                 <span className="truncate">{ws.name}</span>
               </button>
             ))}
           </div>
 
           <div className="flex-1 flex flex-col min-w-0">
+            {/* Search + Back/Root toolbar */}
             <div className="p-2.5 border-b border-[#DCE3EB] flex items-center gap-2">
               {parentId !== null && !search && (
                 <button
-                  onClick={() => setParentId(null)}
-                  className="px-2 py-1 text-xs border border-[#CBD5E1] rounded hover:bg-slate-50 cursor-pointer"
+                  onClick={goUpOneLevel}
+                  className="px-2 py-1.5 text-xs font-medium border border-[#CBD5E1] rounded hover:bg-slate-50 flex items-center gap-1 shrink-0 cursor-pointer"
+                  title="Voltar para a pasta anterior"
                 >
-                  Raiz
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Voltar</span>
                 </button>
               )}
               <div className="relative flex-1">
@@ -111,7 +136,43 @@ export const FilePickerModal: React.FC<Props> = ({
               </div>
             </div>
 
+            {/* Interactive breadcrumb bar */}
+            {!search && (
+              <div className="px-3 py-1.5 bg-slate-50 border-b border-[#DCE3EB] flex items-center gap-1 text-[11px] overflow-x-auto shrink-0">
+                <button
+                  onClick={() => setParentId(null)}
+                  className={`hover:text-[#0E7490] shrink-0 cursor-pointer ${
+                    parentId === null ? 'font-semibold text-[#0F172A]' : 'text-[#475569]'
+                  }`}
+                >
+                  {activeWs?.name || 'Raiz'}
+                </button>
+                {breadcrumbs.map((crumb, idx) => (
+                  <React.Fragment key={crumb.id}>
+                    <ChevronRight className="w-3 h-3 text-slate-400 shrink-0" />
+                    <button
+                      onClick={() => setParentId(crumb.id)}
+                      className={`hover:text-[#0E7490] shrink-0 cursor-pointer ${
+                        idx === breadcrumbs.length - 1 ? 'font-semibold text-[#0F172A]' : 'text-[#475569]'
+                      }`}
+                    >
+                      {crumb.name}
+                    </button>
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto divide-y divide-[#DCE3EB]">
+              {parentId !== null && !search && (
+                <button
+                  onClick={goUpOneLevel}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-xs text-[#475569] hover:bg-slate-50 cursor-pointer"
+                >
+                  <CornerLeftUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>.. (pasta anterior)</span>
+                </button>
+              )}
               {items.length === 0 ? (
                 <div className="p-8 text-center text-xs text-[#64748B]">Nenhum arquivo tabular encontrado.</div>
               ) : (

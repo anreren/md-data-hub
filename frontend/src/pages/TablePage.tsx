@@ -311,9 +311,9 @@ export const TablePage: React.FC = () => {
       <header className="h-14 px-4 bg-white border-b border-[#DCE3EB] flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <button
-            onClick={() => navigate('/files')}
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/files'))}
             className="p-1.5 rounded-md border border-[#DCE3EB] hover:bg-slate-50 text-[#334155] cursor-pointer"
-            title="Voltar para arquivos"
+            title="Voltar para a pasta anterior"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>

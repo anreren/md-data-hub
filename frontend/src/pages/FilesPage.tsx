@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   ChevronRight,
   Copy,
   Download,
@@ -32,9 +33,12 @@ function formatBytes(bytes: number): string {
 
 export const FilesPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [workspaces, setWorkspaces] = useState<WorkspaceItem[]>([]);
-  const [activeWsId, setActiveWsId] = useState<number | null>(null);
-  const [parentId, setParentId] = useState<number | null>(null);
+  const wsParam = searchParams.get('ws');
+  const parentParam = searchParams.get('parent');
+  const [activeWsId, setActiveWsId] = useState<number | null>(wsParam ? Number(wsParam) : null);
+  const [parentId, setParentId] = useState<number | null>(parentParam ? Number(parentParam) : null);
   const [breadcrumbs, setBreadcrumbs] = useState<BreadcrumbItem[]>([]);
   const [items, setItems] = useState<NodeItem[]>([]);
   const [search, setSearch] = useState('');
@@ -96,11 +100,34 @@ export const FilesPage: React.FC = () => {
     return () => clearTimeout(timer);
   }, [loadNodes, search]);
 
-  const handleSelectWorkspace = (wsId: number) => {
+  useEffect(() => {
+    const nextWs = wsParam ? Number(wsParam) : null;
+    const nextParent = parentParam ? Number(parentParam) : null;
+    if (nextWs !== null && nextWs !== activeWsId) setActiveWsId(nextWs);
+    if (nextParent !== parentId) setParentId(nextParent);
+  }, [wsParam, parentParam]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const navigateFolder = (wsId: number | null, nextParentId: number | null) => {
     setActiveWsId(wsId);
-    setParentId(null);
+    setParentId(nextParentId);
+    const params: Record<string, string> = {};
+    if (wsId !== null) params.ws = String(wsId);
+    if (nextParentId !== null) params.parent = String(nextParentId);
+    setSearchParams(params);
+  };
+
+  const handleSelectWorkspace = (wsId: number) => {
+    navigateFolder(wsId, null);
     setSearch('');
     setSelectedIds(new Set());
+  };
+
+  const handleGoUpFolder = () => {
+    if (breadcrumbs.length >= 2) {
+      navigateFolder(activeWsId, breadcrumbs[breadcrumbs.length - 2].id);
+    } else {
+      navigateFolder(activeWsId, null);
+    }
   };
 
   const handleCreateFolder = async () => {
@@ -365,9 +392,19 @@ export const FilesPage: React.FC = () => {
         {/* Top bar */}
         <header className="h-14 px-5 bg-white border-b border-[#DCE3EB] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0 text-sm">
+            {parentId !== null && !search && (
+              <button
+                onClick={handleGoUpFolder}
+                className="mr-1 px-2 py-1 text-xs font-medium border border-[#CBD5E1] rounded-md hover:bg-slate-50 text-[#334155] flex items-center gap-1 shrink-0 cursor-pointer"
+                title="Voltar para a pasta anterior"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Voltar</span>
+              </button>
+            )}
             <button
               onClick={() => {
-                setParentId(null);
+                navigateFolder(activeWsId, null);
                 setSearch('');
               }}
               className="font-semibold text-[#0F172A] hover:text-[#0E7490] truncate cursor-pointer"
@@ -379,7 +416,7 @@ export const FilesPage: React.FC = () => {
                 <React.Fragment key={crumb.id}>
                   <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
                   <button
-                    onClick={() => setParentId(crumb.id)}
+                    onClick={() => navigateFolder(activeWsId, crumb.id)}
                     className="text-[#334155] hover:text-[#0E7490] truncate cursor-pointer"
                   >
                     {crumb.name}
@@ -531,7 +568,7 @@ export const FilesPage: React.FC = () => {
                         <button
                           onClick={() => {
                             if (item.node_type === 'folder') {
-                              setParentId(item.id);
+                              navigateFolder(activeWsId, item.id);
                               setSearch('');
                             } else if (item.is_tabular) {
                               navigate(`/table/${item.id}`);
