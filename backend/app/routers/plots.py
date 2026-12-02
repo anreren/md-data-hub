@@ -34,6 +34,8 @@ class SeriesQueryInput(BaseModel):
 class GroupQueryInput(BaseModel):
     group_id: str
     enabled: bool = True
+    mode: Literal["mean_sd", "concat"] = "mean_sd"
+    concat_shift_x: bool = True
 
 
 class PlotQueryRequest(BaseModel):

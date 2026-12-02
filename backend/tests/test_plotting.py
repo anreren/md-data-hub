@@ -166,3 +166,53 @@ def test_replica_mean_sd_aligned_and_unaligned_and_isolation(app_client: TestCli
         },
     )
     assert forbidden.status_code == 403
+
+
+def test_replica_concat_continue_curve(app_client: TestClient):
+    me = login_as(app_client, "admin", "admin123").json()
+    home = me["home_workspace_id"]
+
+    r1 = _upload_dat(app_client, home, "rep1.dat", [(0.0, 1.0), (50.0, 1.5), (100.0, 2.0)])
+    r2 = _upload_dat(app_client, home, "rep2.dat", [(0.0, 2.2), (50.0, 2.4), (100.0, 2.6)])
+    r3 = _upload_dat(app_client, home, "rep3.dat", [(0.0, 2.8), (50.0, 3.0), (100.0, 3.2)])
+
+    # Shifted X concatenation: 0..100 -> 100..200 -> 200..300
+    res = app_client.post(
+        "/api/plots/query",
+        json={
+            "mode": "preview",
+            "series": [
+                {"series_id": "s1", "node_id": r1["id"], "x_col": "Frame", "y_col": "RMSD", "group_id": "300K"},
+                {"series_id": "s2", "node_id": r2["id"], "x_col": "Frame", "y_col": "RMSD", "group_id": "300K"},
+                {"series_id": "s3", "node_id": r3["id"], "x_col": "Frame", "y_col": "RMSD", "group_id": "300K"},
+            ],
+            "groups": [{"group_id": "300K", "enabled": True, "mode": "concat", "concat_shift_x": True}],
+        },
+    )
+    assert res.status_code == 200
+    g = res.json()["groups"]["300K"]
+    assert g["mode"] == "concat"
+    assert g["x"][0] == 0.0
+    assert g["x"][-1] == 300.0
+    assert len(g["x"]) == 9
+    assert [b["x"] for b in g["boundaries"]] == [100.0, 200.0]
+    assert len(g["segments"]) == 3
+    assert g["segments"][1]["x"][0] == 100.0
+    assert g["segments"][2]["x"][-1] == 300.0
+
+    # Keep original X mode
+    res_keep = app_client.post(
+        "/api/plots/query",
+        json={
+            "mode": "preview",
+            "series": [
+                {"series_id": "s1", "node_id": r1["id"], "x_col": "Frame", "y_col": "RMSD", "group_id": "300K"},
+                {"series_id": "s2", "node_id": r2["id"], "x_col": "Frame", "y_col": "RMSD", "group_id": "300K"},
+            ],
+            "groups": [{"group_id": "300K", "enabled": True, "mode": "concat", "concat_shift_x": False}],
+        },
+    )
+    assert res_keep.status_code == 200
+    g_keep = res_keep.json()["groups"]["300K"]
+    assert g_keep["segments"][1]["x"][0] == 0.0
+

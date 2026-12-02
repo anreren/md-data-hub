@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, Layers, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, EyeOff, GitCommitHorizontal, Layers, Plus, Trash2 } from 'lucide-react';
 import type {
   ChartType,
   GroupConfig,
@@ -61,8 +61,10 @@ interface Props {
   panelCount: number;
   queryData: PlotQueryResponse | null;
   onAddFiles: () => void;
+  onConcatAll: () => void;
   onApplyPalette: (palette: PaletteName) => void;
   onUpdateSeries: (id: string, patch: Partial<SeriesConfig>) => void;
+  onMoveSeries: (id: string, direction: -1 | 1) => void;
   onRemoveSeries: (id: string) => void;
   onUpdateGroup: (groupId: string, patch: Partial<GroupConfig>) => void;
 }
@@ -75,8 +77,10 @@ export const SeriesTab: React.FC<Props> = ({
   panelCount,
   queryData,
   onAddFiles,
+  onConcatAll,
   onApplyPalette,
   onUpdateSeries,
+  onMoveSeries,
   onRemoveSeries,
   onUpdateGroup,
 }) => {
@@ -88,8 +92,18 @@ export const SeriesTab: React.FC<Props> = ({
           className="flex-1 py-2 px-3 bg-[#0E7490] hover:bg-[#155E75] text-white text-xs font-medium rounded-md flex items-center justify-center gap-1.5 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>Adicionar arquivos (.dat / .xvg)</span>
+          <span>Adicionar arquivos</span>
         </button>
+        {series.length >= 2 && (
+          <button
+            onClick={onConcatAll}
+            className="py-2 px-2.5 border border-[#0E7490] text-[#0E7490] hover:bg-[#ECFEFF] text-xs font-medium rounded-md flex items-center gap-1 shrink-0 cursor-pointer"
+            title="Continua todas as curvas em sequência como um único gráfico contínuo"
+          >
+            <GitCommitHorizontal className="w-3.5 h-3.5" />
+            <span>Continuar curva</span>
+          </button>
+        )}
       </div>
 
       {/* Scientific palette quick apply */}
@@ -115,15 +129,16 @@ export const SeriesTab: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Replica Mean ± SD groups */}
+      {/* Replica Groups (Mean ± SD OR Continue/Concatenate) */}
       {groups.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
             <Layers className="w-3.5 h-3.5 text-[#0E7490]" />
-            <span>Grupos de Réplicas (Média ± DP)</span>
+            <span>Grupos de Réplicas (Média ± DP / Contínua)</span>
           </div>
           {groups.map((grp) => {
             const gRes = queryData?.groups?.[grp.groupId];
+            const mode = grp.mode || 'mean_sd';
             return (
               <div key={grp.groupId} className="bg-[#ECFEFF]/50 border border-cyan-200 rounded-md p-2.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
@@ -144,6 +159,27 @@ export const SeriesTab: React.FC<Props> = ({
                 </div>
                 {grp.enabled && (
                   <>
+                    <div className="grid grid-cols-2 gap-1 bg-white p-0.5 rounded border border-cyan-200 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateGroup(grp.groupId, { mode: 'mean_sd' })}
+                        className={`py-1 rounded font-medium cursor-pointer ${
+                          mode === 'mean_sd' ? 'bg-[#0E7490] text-white' : 'text-[#334155] hover:bg-slate-50'
+                        }`}
+                      >
+                        Média ± DP
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateGroup(grp.groupId, { mode: 'concat' })}
+                        className={`py-1 rounded font-medium cursor-pointer ${
+                          mode === 'concat' ? 'bg-[#0E7490] text-white' : 'text-[#334155] hover:bg-slate-50'
+                        }`}
+                      >
+                        Continuar curva
+                      </button>
+                    </div>
+
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         type="text"
@@ -152,19 +188,11 @@ export const SeriesTab: React.FC<Props> = ({
                         placeholder="Rótulo na legenda"
                         className="col-span-2 px-2 py-1 border border-[#CBD5E1] rounded bg-white"
                       />
-                      <label className="flex items-center gap-1.5 text-[11px] text-[#334155]">
-                        <input
-                          type="checkbox"
-                          checked={grp.showReplicas}
-                          onChange={(e) => onUpdateGroup(grp.groupId, { showReplicas: e.target.checked })}
-                        />
-                        <span>Exibir réplicas ao fundo</span>
-                      </label>
                       {layoutMode === 'subplots' && (
                         <select
                           value={grp.panelIndex}
                           onChange={(e) => onUpdateGroup(grp.groupId, { panelIndex: Number(e.target.value) })}
-                          className="px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                          className="col-span-2 px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
                         >
                           {Array.from({ length: panelCount }, (_, i) => (
                             <option key={i} value={i}>
@@ -174,36 +202,91 @@ export const SeriesTab: React.FC<Props> = ({
                         </select>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-2 text-[11px]">
-                      <label className="block">
-                        Opacidade faixa ({Math.round(grp.bandOpacity * 100)}%)
-                        <input
-                          type="range"
-                          min={0.05}
-                          max={0.6}
-                          step={0.05}
-                          value={grp.bandOpacity}
-                          onChange={(e) => onUpdateGroup(grp.groupId, { bandOpacity: Number(e.target.value) })}
-                          className="w-full"
-                        />
-                      </label>
-                      <label className="block">
-                        Espessura ({grp.lineWidth}px)
-                        <input
-                          type="range"
-                          min={1}
-                          max={6}
-                          step={0.5}
-                          value={grp.lineWidth}
-                          onChange={(e) => onUpdateGroup(grp.groupId, { lineWidth: Number(e.target.value) })}
-                          className="w-full"
-                        />
-                      </label>
-                    </div>
-                    {gRes?.interpolated && (
-                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
-                        Réplicas com grades X diferentes: interpolação linear aplicada na interseção comum.
+
+                    {mode === 'concat' ? (
+                      <div className="space-y-1.5 text-[11px] text-[#334155]">
+                        <label className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={grp.concatShiftX ?? true}
+                            onChange={(e) => onUpdateGroup(grp.groupId, { concatShiftX: e.target.checked })}
+                          />
+                          <span>Continuar eixo X em sequência (0→100→200...)</span>
+                        </label>
+                        <label className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={grp.concatSingleColor ?? true}
+                            onChange={(e) => onUpdateGroup(grp.groupId, { concatSingleColor: e.target.checked })}
+                          />
+                          <span>Curva única (mesma cor)</span>
+                        </label>
+                        <label className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={grp.showBoundaries ?? true}
+                            onChange={(e) => onUpdateGroup(grp.groupId, { showBoundaries: e.target.checked })}
+                          />
+                          <span>Mostrar divisórias entre réplicas</span>
+                        </label>
+                        <label className="block pt-0.5">
+                          Espessura ({grp.lineWidth}px)
+                          <input
+                            type="range"
+                            min={1}
+                            max={6}
+                            step={0.5}
+                            value={grp.lineWidth}
+                            onChange={(e) => onUpdateGroup(grp.groupId, { lineWidth: Number(e.target.value) })}
+                            className="w-full"
+                          />
+                        </label>
+                        <div className="text-[10px] text-[#64748B]">
+                          Use as setas ↑ ↓ nas séries abaixo para definir a ordem da continuação.
+                        </div>
                       </div>
+                    ) : (
+                      <>
+                        <label className="flex items-center gap-1.5 text-[11px] text-[#334155]">
+                          <input
+                            type="checkbox"
+                            checked={grp.showReplicas}
+                            onChange={(e) => onUpdateGroup(grp.groupId, { showReplicas: e.target.checked })}
+                          />
+                          <span>Exibir réplicas ao fundo</span>
+                        </label>
+                        <div className="grid grid-cols-2 gap-2 text-[11px]">
+                          <label className="block">
+                            Opacidade faixa ({Math.round(grp.bandOpacity * 100)}%)
+                            <input
+                              type="range"
+                              min={0.05}
+                              max={0.6}
+                              step={0.05}
+                              value={grp.bandOpacity}
+                              onChange={(e) => onUpdateGroup(grp.groupId, { bandOpacity: Number(e.target.value) })}
+                              className="w-full"
+                            />
+                          </label>
+                          <label className="block">
+                            Espessura ({grp.lineWidth}px)
+                            <input
+                              type="range"
+                              min={1}
+                              max={6}
+                              step={0.5}
+                              value={grp.lineWidth}
+                              onChange={(e) => onUpdateGroup(grp.groupId, { lineWidth: Number(e.target.value) })}
+                              className="w-full"
+                            />
+                          </label>
+                        </div>
+                        {gRes?.interpolated && (
+                          <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                            Réplicas com grades X diferentes: interpolação linear aplicada na interseção comum.
+                          </div>
+                        )}
+                      </>
                     )}
                   </>
                 )}
@@ -220,13 +303,13 @@ export const SeriesTab: React.FC<Props> = ({
             Nenhuma série adicionada ainda.
           </div>
         ) : (
-          series.map((s) => {
+          series.map((s, sIdx) => {
             const meta = queryData?.series?.[s.id];
             const cols = meta?.columns || [];
             const blocks = meta?.blocks || [];
             return (
               <div key={s.id} className="bg-white border border-[#DCE3EB] rounded-md p-2.5 space-y-2 text-xs">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   <input
                     type="color"
                     value={s.color}
@@ -239,6 +322,26 @@ export const SeriesTab: React.FC<Props> = ({
                     onChange={(e) => onUpdateSeries(s.id, { name: e.target.value })}
                     className="flex-1 min-w-0 px-2 py-1 font-medium border border-[#CBD5E1] rounded"
                   />
+                  {series.length > 1 && (
+                    <>
+                      <button
+                        disabled={sIdx === 0}
+                        onClick={() => onMoveSeries(s.id, -1)}
+                        className="p-0.5 text-slate-400 hover:text-[#0F172A] disabled:opacity-25 cursor-pointer"
+                        title="Mover para cima"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        disabled={sIdx === series.length - 1}
+                        onClick={() => onMoveSeries(s.id, 1)}
+                        className="p-0.5 text-slate-400 hover:text-[#0F172A] disabled:opacity-25 cursor-pointer"
+                        title="Mover para baixo"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
                   <button
                     onClick={() => onUpdateSeries(s.id, { visible: !s.visible })}
                     className="p-1 text-slate-500 hover:text-[#0F172A] cursor-pointer"

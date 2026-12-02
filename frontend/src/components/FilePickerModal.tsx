@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Check, ChevronRight, CornerLeftUp, FileSpreadsheet, Folder, Home, Search, Users, X } from 'lucide-react';
+import { Check, ChevronRight, CornerLeftUp, FileSpreadsheet, Folder, Home, Search, Users, X } from 'lucide-react';
 import { api } from '../api/client';
 import type { BreadcrumbItem, NodeItem, WorkspaceItem } from '../types';
 
@@ -112,18 +112,8 @@ export const FilePickerModal: React.FC<Props> = ({
           </div>
 
           <div className="flex-1 flex flex-col min-w-0">
-            {/* Search + Back/Root toolbar */}
+            {/* Search toolbar */}
             <div className="p-2.5 border-b border-[#DCE3EB] flex items-center gap-2">
-              {parentId !== null && !search && (
-                <button
-                  onClick={goUpOneLevel}
-                  className="px-2 py-1.5 text-xs font-medium border border-[#CBD5E1] rounded hover:bg-slate-50 flex items-center gap-1 shrink-0 cursor-pointer"
-                  title="Voltar para a pasta anterior"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Voltar</span>
-                </button>
-              )}
               <div className="relative flex-1">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
                 <input

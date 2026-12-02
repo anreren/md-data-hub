@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft,
   ChevronRight,
   Copy,
+  CornerLeftUp,
   Download,
   FileSpreadsheet,
   FileText,
@@ -392,16 +392,6 @@ export const FilesPage: React.FC = () => {
         {/* Top bar */}
         <header className="h-14 px-5 bg-white border-b border-[#DCE3EB] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-1.5 min-w-0 text-sm">
-            {parentId !== null && !search && (
-              <button
-                onClick={handleGoUpFolder}
-                className="mr-1 px-2 py-1 text-xs font-medium border border-[#CBD5E1] rounded-md hover:bg-slate-50 text-[#334155] flex items-center gap-1 shrink-0 cursor-pointer"
-                title="Voltar para a pasta anterior"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Voltar</span>
-              </button>
-            )}
             <button
               onClick={() => {
                 navigateFolder(activeWsId, null);
@@ -555,6 +545,20 @@ export const FilesPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#DCE3EB]">
+                  {parentId !== null && !search && (
+                    <tr className="hover:bg-slate-50/70">
+                      <td className="py-2 px-3" />
+                      <td colSpan={4} className="py-2 px-3">
+                        <button
+                          onClick={handleGoUpFolder}
+                          className="flex items-center gap-2 text-xs text-[#475569] hover:text-[#0E7490] cursor-pointer"
+                        >
+                          <CornerLeftUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>.. (pasta anterior)</span>
+                        </button>
+                      </td>
+                    </tr>
+                  )}
                   {items.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50/70">
                       <td className="py-2 px-3">

@@ -203,4 +203,143 @@ describe('buildPlotlySpec', () => {
     expect((spec.layout as Record<string, { type?: string }>).yaxis2.type).toBe('log');
     expect((spec.layout as Record<string, { range?: number[] }>).xaxis.range).toEqual([0, 100]);
   });
+
+  it('builds continuous concatenated curve with splice boundaries', () => {
+    const cfg = createInitialStudioConfig();
+    cfg.series = [
+      {
+        id: 's1',
+        nodeId: 1,
+        nodeName: 'rep1.dat',
+        blockIndex: 0,
+        name: 'Rep 1',
+        xCol: 'Frame',
+        yCol: 'RMSD',
+        xScale: 1,
+        xOffset: 0,
+        yScale: 1,
+        yOffset: 0,
+        rollingWindow: 1,
+        chartType: 'line',
+        histogramBins: 30,
+        panelIndex: 0,
+        groupId: '300K',
+        visible: true,
+        color: '#0072B2',
+        lineWidth: 2,
+        lineDash: 'solid',
+        opacity: 1,
+        markerSymbol: 'circle',
+        markerSize: 5,
+      },
+      {
+        id: 's2',
+        nodeId: 2,
+        nodeName: 'rep2.dat',
+        blockIndex: 0,
+        name: 'Rep 2',
+        xCol: 'Frame',
+        yCol: 'RMSD',
+        xScale: 1,
+        xOffset: 0,
+        yScale: 1,
+        yOffset: 0,
+        rollingWindow: 1,
+        chartType: 'line',
+        histogramBins: 30,
+        panelIndex: 0,
+        groupId: '300K',
+        visible: true,
+        color: '#D55E00',
+        lineWidth: 2,
+        lineDash: 'solid',
+        opacity: 1,
+        markerSymbol: 'circle',
+        markerSize: 5,
+      },
+    ];
+    cfg.groups = [
+      {
+        groupId: '300K',
+        label: '300K Contínua',
+        enabled: true,
+        mode: 'concat',
+        concatShiftX: true,
+        concatSingleColor: true,
+        showBoundaries: true,
+        showReplicas: false,
+        replicaOpacity: 0.25,
+        bandOpacity: 0.2,
+        color: '#0072B2',
+        lineWidth: 2.5,
+        lineDash: 'solid',
+        panelIndex: 0,
+      },
+    ];
+
+    const data: PlotQueryResponse = {
+      mode: 'preview',
+      any_downsampled: false,
+      series: {
+        s1: {
+          node_name: 'rep1.dat',
+          x_col: 'Frame',
+          y_col: 'RMSD',
+          columns: [],
+          blocks: [],
+          metadata: {},
+          raw_point_count: 2,
+          downsampled: false,
+          x: [0, 100],
+          y: [1.0, 2.0],
+        },
+        s2: {
+          node_name: 'rep2.dat',
+          x_col: 'Frame',
+          y_col: 'RMSD',
+          columns: [],
+          blocks: [],
+          metadata: {},
+          raw_point_count: 2,
+          downsampled: false,
+          x: [0, 100],
+          y: [2.1, 2.5],
+        },
+      },
+      groups: {
+        '300K': {
+          mode: 'concat',
+          x: [0, 100, 100, 200],
+          y: [1.0, 2.0, 2.1, 2.5],
+          mean: [],
+          sd: [],
+          upper: [],
+          lower: [],
+          boundaries: [{ x: 100, series_id: 's2', label: 'rep2.dat' }],
+          segments: [
+            { series_id: 's1', x: [0, 100], y: [1.0, 2.0] },
+            { series_id: 's2', x: [100, 200], y: [2.1, 2.5] },
+          ],
+          interpolated: false,
+          replica_count: 2,
+          raw_point_count: 4,
+          downsampled: false,
+        },
+      },
+    };
+
+    const spec = buildPlotlySpec(cfg, data);
+    expect(spec.data.length).toBe(1);
+    expect(spec.data[0].name).toBe('300K Contínua');
+    expect(spec.data[0].x).toEqual([0, 100, 100, 200]);
+    expect((spec.layout.shapes as unknown[]).length).toBe(1);
+
+    // Multi-color continuous segments mode
+    cfg.groups[0].concatSingleColor = false;
+    const specMulti = buildPlotlySpec(cfg, data);
+    expect(specMulti.data.length).toBe(2);
+    expect(specMulti.data[0].name).toBe('Rep 1');
+    expect(specMulti.data[1].name).toBe('Rep 2');
+    expect(specMulti.data[1].x).toEqual([100, 100, 200]);
+  });
 });

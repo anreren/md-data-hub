@@ -151,6 +151,10 @@ export interface GroupConfig {
   groupId: string;
   label: string;
   enabled: boolean;
+  mode?: 'mean_sd' | 'concat';
+  concatShiftX?: boolean;
+  concatSingleColor?: boolean;
+  showBoundaries?: boolean;
   showReplicas: boolean;
   replicaOpacity: number;
   bandOpacity: number;
@@ -281,11 +285,15 @@ export interface SeriesQueryResult {
 }
 
 export interface GroupQueryResult {
+  mode?: 'mean_sd' | 'concat';
   x: number[];
+  y?: number[];
   mean: number[];
   sd: number[];
   upper: number[];
   lower: number[];
+  boundaries?: { x: number; series_id: string; label: string }[];
+  segments?: { series_id: string; x: number[]; y: number[] }[];
   interpolated: boolean;
   replica_count: number;
   raw_point_count: number;

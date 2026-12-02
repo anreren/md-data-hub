@@ -199,6 +199,10 @@ export const PlotStudioPage: React.FC = () => {
           groupId: gid,
           label: `${gid} (Média ± DP)`,
           enabled: true,
+          mode: 'mean_sd',
+          concatShiftX: true,
+          concatSingleColor: true,
+          showBoundaries: true,
           showReplicas: true,
           replicaOpacity: 0.25,
           bandOpacity: 0.22,
@@ -241,7 +245,12 @@ export const PlotStudioPage: React.FC = () => {
       }),
       groups: config.groups
         .filter((g) => g.enabled)
-        .map((g) => ({ group_id: g.groupId, enabled: true })),
+        .map((g) => ({
+          group_id: g.groupId,
+          enabled: true,
+          mode: g.mode || 'mean_sd',
+          concat_shift_x: g.concatShiftX ?? true,
+        })),
     };
   }, [
     config.series,
@@ -603,12 +612,60 @@ export const PlotStudioPage: React.FC = () => {
                 panelCount={panelCount}
                 queryData={queryData}
                 onAddFiles={() => setPickerOpen(true)}
+                onConcatAll={() => {
+                  const groupId = 'Contínua';
+                  setConfig((prev) => {
+                    const existing = prev.groups.find((g) => g.groupId === groupId);
+                    const nextGroups = existing
+                      ? prev.groups.map((g) =>
+                          g.groupId === groupId
+                            ? { ...g, enabled: true, mode: 'concat' as const, concatShiftX: true }
+                            : g
+                        )
+                      : [
+                          ...prev.groups,
+                          {
+                            groupId,
+                            label: 'Curva Contínua',
+                            enabled: true,
+                            mode: 'concat' as const,
+                            concatShiftX: true,
+                            concatSingleColor: true,
+                            showBoundaries: true,
+                            showReplicas: false,
+                            replicaOpacity: 0.25,
+                            bandOpacity: 0.22,
+                            color: prev.series[0]?.color || PALETTES[prev.style.palette].colors[0],
+                            lineWidth: 2,
+                            lineDash: 'solid' as const,
+                            panelIndex: 0,
+                          },
+                        ];
+                    return {
+                      ...prev,
+                      series: prev.series.map((s) => ({ ...s, groupId })),
+                      groups: nextGroups,
+                    };
+                  });
+                  showToast('Curvas conectadas em sequência. Ajuste a ordem com ↑ ↓ ou mude cores no painel do grupo.');
+                }}
                 onApplyPalette={handleApplyPalette}
                 onUpdateSeries={(id, patch) =>
                   setConfig((prev) => ({
                     ...prev,
                     series: prev.series.map((s) => (s.id === id ? { ...s, ...patch } : s)),
                   }))
+                }
+                onMoveSeries={(id, direction) =>
+                  setConfig((prev) => {
+                    const idx = prev.series.findIndex((s) => s.id === id);
+                    const target = idx + direction;
+                    if (idx < 0 || target < 0 || target >= prev.series.length) return prev;
+                    const copy = [...prev.series];
+                    const [moved] = copy.splice(idx, 1);
+                    copy.splice(target, 0, moved);
+                    return { ...prev, series: copy };
+                  })
                 }
                 onRemoveSeries={(id) =>
                   setConfig((prev) => ({

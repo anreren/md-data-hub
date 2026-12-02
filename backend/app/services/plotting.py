@@ -186,38 +186,86 @@ def query_plot_data(db: Session, user: User, payload: dict[str, Any]) -> dict[st
             total_line_points += len(x_arr)
             line_series_ids.append(sid)
 
-    enabled_groups = {g["group_id"] for g in group_reqs if g.get("enabled", True)}
+    enabled_group_reqs = {
+        g["group_id"]: g for g in group_reqs if g.get("enabled", True)
+    }
     # Compute replica groups on 100% raw data BEFORE downsampling
     raw_groups: dict[str, dict[str, Any]] = {}
-    for gid in enabled_groups:
+    for gid, greq in enabled_group_reqs.items():
         members = [
-            data
-            for data in raw_series_map.values()
+            (sid, data)
+            for sid, data in raw_series_map.items()
             if data["req"].get("group_id") == gid and len(data["x"]) > 0
         ]
         if not members:
             continue
 
-        x0 = members[0]["x"]
-        aligned = all(len(m["x"]) == len(x0) and np.allclose(m["x"], x0, rtol=1e-6, atol=1e-9) for m in members[1:])
+        g_mode = greq.get("mode", "mean_sd")
+        if g_mode == "concat":
+            shift_x = bool(greq.get("concat_shift_x", True))
+            seg_list: list[dict[str, Any]] = []
+            boundaries: list[dict[str, Any]] = []
+            all_x: list[np.ndarray] = []
+            all_y: list[np.ndarray] = []
+            prev_end: float | None = None
+
+            for idx, (sid, m) in enumerate(members):
+                mx = m["x"].copy()
+                my = m["y"].copy()
+                if idx > 0 and prev_end is not None:
+                    if shift_x:
+                        offset = prev_end - float(mx[0])
+                        mx = mx + offset
+                    boundaries.append(
+                        {
+                            "x": float(mx[0]),
+                            "series_id": sid,
+                            "label": m["node_name"],
+                        }
+                    )
+                prev_end = float(mx[-1])
+                seg_list.append({"series_id": sid, "x": mx, "y": my})
+                all_x.append(mx)
+                all_y.append(my)
+
+            concat_x = np.concatenate(all_x)
+            concat_y = np.concatenate(all_y)
+            raw_groups[gid] = {
+                "mode": "concat",
+                "x": concat_x,
+                "y": concat_y,
+                "segments": seg_list,
+                "boundaries": boundaries,
+                "interpolated": False,
+                "replica_count": len(members),
+            }
+            total_line_points += len(concat_x)
+            continue
+
+        x0 = members[0][1]["x"]
+        aligned = all(
+            len(m["x"]) == len(x0) and np.allclose(m["x"], x0, rtol=1e-6, atol=1e-9)
+            for _, m in members[1:]
+        )
 
         if aligned:
             grid_x = x0
-            y_stack = np.vstack([m["y"] for m in members])
+            y_stack = np.vstack([m["y"] for _, m in members])
             interpolated = False
         else:
-            # Sort each member by x for safe np.interp
             sorted_members = []
-            for m in members:
+            for _, m in members:
                 order = np.argsort(m["x"])
                 sorted_members.append((m["x"][order], m["y"][order]))
             x_min = max(float(mx[0]) for mx, _ in sorted_members)
             x_max = min(float(mx[-1]) for mx, _ in sorted_members)
             if x_min > x_max:
-                # No overlap; fall back to first member range
                 x_min = float(sorted_members[0][0][0])
                 x_max = float(sorted_members[0][0][-1])
-            grid_len = min(max(len(mx) for mx, _ in sorted_members), PREVIEW_MAX_POINTS if mode == "preview" else EXPORT_MAX_TOTAL_VERTICES)
+            grid_len = min(
+                max(len(mx) for mx, _ in sorted_members),
+                PREVIEW_MAX_POINTS if mode == "preview" else EXPORT_MAX_TOTAL_VERTICES,
+            )
             grid_len = max(grid_len, 2)
             grid_x = np.linspace(x_min, x_max, grid_len)
             y_stack = np.vstack([np.interp(grid_x, mx, my) for mx, my in sorted_members])
@@ -226,6 +274,7 @@ def query_plot_data(db: Session, user: User, payload: dict[str, Any]) -> dict[st
         mean_arr = np.mean(y_stack, axis=0)
         sd_arr = np.std(y_stack, axis=0, ddof=0)
         raw_groups[gid] = {
+            "mode": "mean_sd",
             "x": grid_x,
             "mean": mean_arr,
             "sd": sd_arr,
@@ -287,6 +336,50 @@ def query_plot_data(db: Session, user: User, payload: dict[str, Any]) -> dict[st
 
     out_groups: dict[str, Any] = {}
     for gid, gdata in raw_groups.items():
+        if gdata.get("mode") == "concat":
+            cx = gdata["x"]
+            cy = gdata["y"]
+            raw_count = int(len(cx))
+            downsampled = False
+            if raw_count > budget_per_trace:
+                idx = lttb_downsample_indices(cx, cy, budget_per_trace)
+                cx = cx[idx]
+                cy = cy[idx]
+                downsampled = True
+                any_downsampled = True
+
+            seg_budget = max(200, budget_per_trace // max(1, len(gdata["segments"])))
+            out_segments = []
+            for seg in gdata["segments"]:
+                sx = seg["x"]
+                sy = seg["y"]
+                if len(sx) > seg_budget:
+                    s_idx = lttb_downsample_indices(sx, sy, seg_budget)
+                    sx = sx[s_idx]
+                    sy = sy[s_idx]
+                    downsampled = True
+                    any_downsampled = True
+                out_segments.append(
+                    {"series_id": seg["series_id"], "x": sx.tolist(), "y": sy.tolist()}
+                )
+
+            out_groups[gid] = {
+                "mode": "concat",
+                "x": cx.tolist(),
+                "y": cy.tolist(),
+                "mean": [],
+                "sd": [],
+                "upper": [],
+                "lower": [],
+                "boundaries": gdata["boundaries"],
+                "segments": out_segments,
+                "interpolated": False,
+                "replica_count": gdata["replica_count"],
+                "raw_point_count": raw_count,
+                "downsampled": downsampled,
+            }
+            continue
+
         gx = gdata["x"]
         gm = gdata["mean"]
         gs = gdata["sd"]
@@ -301,11 +394,15 @@ def query_plot_data(db: Session, user: User, payload: dict[str, Any]) -> dict[st
             any_downsampled = True
 
         out_groups[gid] = {
+            "mode": "mean_sd",
             "x": gx.tolist(),
+            "y": [],
             "mean": gm.tolist(),
             "sd": gs.tolist(),
             "upper": (gm + gs).tolist(),
             "lower": (gm - gs).tolist(),
+            "boundaries": [],
+            "segments": [],
             "interpolated": gdata["interpolated"],
             "replica_count": gdata["replica_count"],
             "raw_point_count": raw_count,

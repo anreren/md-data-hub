@@ -62,7 +62,9 @@ export function buildPlotlySpec(config: PlotStudioConfig, queryData: PlotQueryRe
   const panelCount = rows * cols;
 
   const enabledGroupsMap = new Map(groups.filter((g) => g.enabled).map((g) => [g.groupId, g]));
+  const seriesById = new Map(series.map((s) => [s.id, s]));
   const traces: Record<string, unknown>[] = [];
+  const concatBoundaryShapes: Record<string, unknown>[] = [];
 
   // 1. Individual series traces
   for (const s of series) {
@@ -70,8 +72,9 @@ export function buildPlotlySpec(config: PlotStudioConfig, queryData: PlotQueryRe
     const sData = queryData?.series?.[s.id];
     if (!sData) continue;
 
-    const grp = s.groupId ? enabledGroupsMap.get(s.groupId) : undefined;
-    if (grp && !grp.showReplicas) continue;
+    const grpKey = s.groupId.trim();
+    const grp = grpKey ? enabledGroupsMap.get(grpKey) : undefined;
+    if (grp && (grp.mode === 'concat' || !grp.showReplicas)) continue;
 
     const pIdx = isSubplots ? Math.min(Math.max(0, s.panelIndex), panelCount - 1) : 0;
     const panelCfg = panels[pIdx];
@@ -161,7 +164,7 @@ export function buildPlotlySpec(config: PlotStudioConfig, queryData: PlotQueryRe
     }
   }
 
-  // 2. Mean ± SD replica group bands + mean curves
+  // 2. Replica groups: Mean ± SD bands OR Continuous concatenated curves
   for (const grp of groups) {
     if (!grp.enabled) continue;
     const gData = queryData?.groups?.[grp.groupId];
@@ -170,6 +173,72 @@ export function buildPlotlySpec(config: PlotStudioConfig, queryData: PlotQueryRe
     const pIdx = isSubplots ? Math.min(Math.max(0, grp.panelIndex), panelCount - 1) : 0;
     const xa = axisRef('x', pIdx);
     const ya = axisRef('y', pIdx);
+
+    if (grp.mode === 'concat' || gData.mode === 'concat') {
+      const singleColor = grp.concatSingleColor ?? true;
+      if (singleColor || !gData.segments || gData.segments.length === 0) {
+        traces.push({
+          type: 'scatter',
+          mode: 'lines',
+          x: gData.x,
+          y: gData.y || [],
+          xaxis: xa,
+          yaxis: ya,
+          name: grp.label || grp.groupId,
+          line: {
+            color: grp.color,
+            width: grp.lineWidth,
+            dash: grp.lineDash,
+          },
+        });
+      } else {
+        let prevEndPt: { x: number; y: number } | null = null;
+        for (const seg of gData.segments) {
+          const src = seriesById.get(seg.series_id);
+          // Prepend previous segment's final point so adjacent colored segments join with zero gap
+          const segX = prevEndPt ? [prevEndPt.x, ...seg.x] : seg.x;
+          const segY = prevEndPt ? [prevEndPt.y, ...seg.y] : seg.y;
+          if (seg.x.length > 0) {
+            prevEndPt = { x: seg.x[seg.x.length - 1], y: seg.y[seg.y.length - 1] };
+          }
+          traces.push({
+            type: 'scatter',
+            mode: 'lines',
+            x: segX,
+            y: segY,
+            xaxis: xa,
+            yaxis: ya,
+            name: src?.name || seg.series_id,
+            opacity: src?.opacity ?? 1,
+            line: {
+              color: src?.color || grp.color,
+              width: src?.lineWidth ?? grp.lineWidth,
+              dash: src?.lineDash ?? grp.lineDash,
+            },
+          });
+        }
+      }
+
+      if ((grp.showBoundaries ?? true) && gData.boundaries) {
+        for (const b of gData.boundaries) {
+          concatBoundaryShapes.push({
+            type: 'line',
+            xref: xa,
+            yref: `${ya} domain`,
+            x0: b.x,
+            x1: b.x,
+            y0: 0,
+            y1: 1,
+            line: {
+              color: isDark ? '#64748B' : '#94A3B8',
+              width: 1,
+              dash: 'dash',
+            },
+          });
+        }
+      }
+      continue;
+    }
 
     // Upper invisible bound
     traces.push({
@@ -303,7 +372,7 @@ export function buildPlotlySpec(config: PlotStudioConfig, queryData: PlotQueryRe
   };
 
   const plotlyAnnotations: Record<string, unknown>[] = [];
-  const shapes: Record<string, unknown>[] = [];
+  const shapes: Record<string, unknown>[] = [...concatBoundaryShapes];
 
   for (let p = 0; p < panelCount; p++) {
     const pRow = Math.floor(p / cols);

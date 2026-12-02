@@ -227,7 +227,7 @@ export const api = {
       histogram_bins: number;
       group_id?: string | null;
     }[];
-    groups: { group_id: string; enabled: boolean }[];
+    groups: { group_id: string; enabled: boolean; mode?: 'mean_sd' | 'concat'; concat_shift_x?: boolean }[];
   }) => request<PlotQueryResponse>('/api/plots/query', { method: 'POST', body: JSON.stringify(payload) }),
 
   listProjects: () => request<PlotProjectSummary[]>('/api/plots/projects'),
