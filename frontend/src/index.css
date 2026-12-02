@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #F6F8FA;
+  --bg-surface: #FFFFFF;
+  --border-subtle: #DCE3EB;
+  --ink-primary: #0F172A;
+  --ink-secondary: #475569;
+  --accent-primary: #0E7490;
+  --accent-hover: #155E75;
+  --accent-soft: #ECFEFF;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+  font-family: "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  color: var(--ink-primary);
+  background: var(--bg-canvas);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono-data {
+  font-family: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom sleek scrollbars for dense laboratory panels */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}

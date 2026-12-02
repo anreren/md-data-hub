@@ -1,0 +1,465 @@
+import React from 'react';
+import { Eye, EyeOff, Layers, Plus, Trash2 } from 'lucide-react';
+import type {
+  ChartType,
+  GroupConfig,
+  LineDash,
+  MarkerSymbol,
+  PaletteName,
+  PlotQueryResponse,
+  SeriesConfig,
+} from '../../types';
+import { PALETTES } from './palettes';
+
+interface Props {
+  series: SeriesConfig[];
+  groups: GroupConfig[];
+  palette: PaletteName;
+  layoutMode: 'overlay' | 'subplots';
+  panelCount: number;
+  queryData: PlotQueryResponse | null;
+  onAddFiles: () => void;
+  onApplyPalette: (palette: PaletteName) => void;
+  onUpdateSeries: (id: string, patch: Partial<SeriesConfig>) => void;
+  onRemoveSeries: (id: string) => void;
+  onUpdateGroup: (groupId: string, patch: Partial<GroupConfig>) => void;
+}
+
+export const SeriesTab: React.FC<Props> = ({
+  series,
+  groups,
+  palette,
+  layoutMode,
+  panelCount,
+  queryData,
+  onAddFiles,
+  onApplyPalette,
+  onUpdateSeries,
+  onRemoveSeries,
+  onUpdateGroup,
+}) => {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          onClick={onAddFiles}
+          className="flex-1 py-2 px-3 bg-[#0E7490] hover:bg-[#155E75] text-white text-xs font-medium rounded-md flex items-center justify-center gap-1.5 cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>Adicionar arquivos (.dat / .xvg)</span>
+        </button>
+      </div>
+
+      {/* Scientific palette quick apply */}
+      <div className="bg-slate-50 border border-[#DCE3EB] rounded-md p-2.5 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-[#334155]">Paleta científica</span>
+          <select
+            value={palette}
+            onChange={(e) => onApplyPalette(e.target.value as PaletteName)}
+            className="px-2 py-1 text-xs border border-[#CBD5E1] rounded bg-white"
+          >
+            {(Object.keys(PALETTES) as PaletteName[]).map((p) => (
+              <option key={p} value={p}>
+                {PALETTES[p].label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex gap-1">
+          {PALETTES[palette].colors.map((c) => (
+            <span key={c} className="h-3 flex-1 rounded-xs" style={{ backgroundColor: c }} />
+          ))}
+        </div>
+      </div>
+
+      {/* Replica Mean ± SD groups */}
+      {groups.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0F172A]">
+            <Layers className="w-3.5 h-3.5 text-[#0E7490]" />
+            <span>Grupos de Réplicas (Média ± DP)</span>
+          </div>
+          {groups.map((grp) => {
+            const gRes = queryData?.groups?.[grp.groupId];
+            return (
+              <div key={grp.groupId} className="bg-[#ECFEFF]/50 border border-cyan-200 rounded-md p-2.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 font-semibold text-[#0E7490]">
+                    <input
+                      type="checkbox"
+                      checked={grp.enabled}
+                      onChange={(e) => onUpdateGroup(grp.groupId, { enabled: e.target.checked })}
+                    />
+                    <span>{grp.groupId}</span>
+                  </label>
+                  <input
+                    type="color"
+                    value={grp.color}
+                    onChange={(e) => onUpdateGroup(grp.groupId, { color: e.target.value })}
+                    className="w-6 h-5 cursor-pointer border-0 bg-transparent"
+                  />
+                </div>
+                {grp.enabled && (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={grp.label}
+                        onChange={(e) => onUpdateGroup(grp.groupId, { label: e.target.value })}
+                        placeholder="Rótulo na legenda"
+                        className="col-span-2 px-2 py-1 border border-[#CBD5E1] rounded bg-white"
+                      />
+                      <label className="flex items-center gap-1.5 text-[11px] text-[#334155]">
+                        <input
+                          type="checkbox"
+                          checked={grp.showReplicas}
+                          onChange={(e) => onUpdateGroup(grp.groupId, { showReplicas: e.target.checked })}
+                        />
+                        <span>Exibir réplicas ao fundo</span>
+                      </label>
+                      {layoutMode === 'subplots' && (
+                        <select
+                          value={grp.panelIndex}
+                          onChange={(e) => onUpdateGroup(grp.groupId, { panelIndex: Number(e.target.value) })}
+                          className="px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                        >
+                          {Array.from({ length: panelCount }, (_, i) => (
+                            <option key={i} value={i}>
+                              Painel {i + 1}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <label className="block">
+                        Opacidade faixa ({Math.round(grp.bandOpacity * 100)}%)
+                        <input
+                          type="range"
+                          min={0.05}
+                          max={0.6}
+                          step={0.05}
+                          value={grp.bandOpacity}
+                          onChange={(e) => onUpdateGroup(grp.groupId, { bandOpacity: Number(e.target.value) })}
+                          className="w-full"
+                        />
+                      </label>
+                      <label className="block">
+                        Espessura ({grp.lineWidth}px)
+                        <input
+                          type="range"
+                          min={1}
+                          max={6}
+                          step={0.5}
+                          value={grp.lineWidth}
+                          onChange={(e) => onUpdateGroup(grp.groupId, { lineWidth: Number(e.target.value) })}
+                          className="w-full"
+                        />
+                      </label>
+                    </div>
+                    {gRes?.interpolated && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">
+                        Réplicas com grades X diferentes: interpolação linear aplicada na interseção comum.
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Individual series cards */}
+      <div className="space-y-2.5">
+        {series.length === 0 ? (
+          <div className="text-xs text-[#64748B] text-center py-6 border border-dashed border-[#CBD5E1] rounded-md">
+            Nenhuma série adicionada ainda.
+          </div>
+        ) : (
+          series.map((s) => {
+            const meta = queryData?.series?.[s.id];
+            const cols = meta?.columns || [];
+            const blocks = meta?.blocks || [];
+            return (
+              <div key={s.id} className="bg-white border border-[#DCE3EB] rounded-md p-2.5 space-y-2 text-xs">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="color"
+                    value={s.color}
+                    onChange={(e) => onUpdateSeries(s.id, { color: e.target.value })}
+                    className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent shrink-0"
+                  />
+                  <input
+                    type="text"
+                    value={s.name}
+                    onChange={(e) => onUpdateSeries(s.id, { name: e.target.value })}
+                    className="flex-1 min-w-0 px-2 py-1 font-medium border border-[#CBD5E1] rounded"
+                  />
+                  <button
+                    onClick={() => onUpdateSeries(s.id, { visible: !s.visible })}
+                    className="p-1 text-slate-500 hover:text-[#0F172A] cursor-pointer"
+                    title={s.visible ? 'Ocultar série' : 'Mostrar série'}
+                  >
+                    {s.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    onClick={() => onRemoveSeries(s.id)}
+                    className="p-1 text-slate-400 hover:text-[#BE123C] cursor-pointer"
+                    title="Remover série"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="text-[10px] mono-data text-[#64748B] truncate" title={s.nodePath || s.nodeName}>
+                  {s.nodePath || s.nodeName}
+                  {meta ? ` (${meta.raw_point_count.toLocaleString('pt-BR')} pts)` : ''}
+                </div>
+
+                {/* Block & Columns */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  {blocks.length > 1 && (
+                    <div className="col-span-2">
+                      <label className="text-[10px] text-[#64748B]">Bloco .xvg</label>
+                      <select
+                        value={s.blockIndex}
+                        onChange={(e) => onUpdateSeries(s.id, { blockIndex: Number(e.target.value) })}
+                        className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                      >
+                        {blocks.map((b) => (
+                          <option key={b.index} value={b.index}>
+                            {b.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="text-[10px] text-[#64748B]">Coluna X</label>
+                    <select
+                      value={s.xCol}
+                      onChange={(e) => onUpdateSeries(s.id, { xCol: e.target.value })}
+                      className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                    >
+                      {cols.map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-[#64748B]">Coluna Y</label>
+                    <select
+                      value={s.yCol}
+                      onChange={(e) => onUpdateSeries(s.id, { yCol: e.target.value })}
+                      className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                    >
+                      {cols.map((c) => (
+                        <option key={c.key} value={c.key}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Chart type, panel, group */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="text-[10px] text-[#64748B]">Tipo</label>
+                    <select
+                      value={s.chartType}
+                      onChange={(e) => onUpdateSeries(s.id, { chartType: e.target.value as ChartType })}
+                      className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                    >
+                      <option value="line">Linha</option>
+                      <option value="markers">Linha + Pontos</option>
+                      <option value="scatter">Dispersão</option>
+                      <option value="area">Área</option>
+                      <option value="histogram">Histograma</option>
+                      <option value="box">Boxplot</option>
+                      <option value="violin">Violino</option>
+                    </select>
+                  </div>
+                  {layoutMode === 'subplots' ? (
+                    <div>
+                      <label className="text-[10px] text-[#64748B]">Painel</label>
+                      <select
+                        value={s.panelIndex}
+                        onChange={(e) => onUpdateSeries(s.id, { panelIndex: Number(e.target.value) })}
+                        className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                      >
+                        {Array.from({ length: panelCount }, (_, i) => (
+                          <option key={i} value={i}>
+                            Painel {i + 1}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="text-[10px] text-[#64748B]">Grupo réplicas</label>
+                      <input
+                        type="text"
+                        value={s.groupId}
+                        onChange={(e) => onUpdateSeries(s.id, { groupId: e.target.value })}
+                        placeholder="ex.: 300K"
+                        className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px]"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {layoutMode === 'subplots' && (
+                  <div>
+                    <label className="text-[10px] text-[#64748B]">Grupo de réplicas (para Média ± DP)</label>
+                    <input
+                      type="text"
+                      value={s.groupId}
+                      onChange={(e) => onUpdateSeries(s.id, { groupId: e.target.value })}
+                      placeholder="ex.: 300K (mesmo nome agrupa réplicas)"
+                      className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px]"
+                    />
+                  </div>
+                )}
+
+                {/* Line style, width, opacity */}
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className="text-[10px] text-[#64748B]">Traço</label>
+                    <select
+                      value={s.lineDash}
+                      onChange={(e) => onUpdateSeries(s.id, { lineDash: e.target.value as LineDash })}
+                      className="w-full px-1 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                    >
+                      <option value="solid">Sólida</option>
+                      <option value="dash">Tracejada</option>
+                      <option value="dot">Pontilhada</option>
+                      <option value="dashdot">Traço-ponto</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-[#64748B]">Espessura</label>
+                    <input
+                      type="number"
+                      min={0.5}
+                      max={8}
+                      step={0.5}
+                      value={s.lineWidth}
+                      onChange={(e) => onUpdateSeries(s.id, { lineWidth: Number(e.target.value) })}
+                      className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-[#64748B]">Opacidade</label>
+                    <input
+                      type="number"
+                      min={0.05}
+                      max={1}
+                      step={0.05}
+                      value={s.opacity}
+                      onChange={(e) => onUpdateSeries(s.id, { opacity: Number(e.target.value) })}
+                      className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px]"
+                    />
+                  </div>
+                </div>
+
+                {(s.chartType === 'markers' || s.chartType === 'scatter') && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label className="text-[10px] text-[#64748B]">Marcador</label>
+                      <select
+                        value={s.markerSymbol}
+                        onChange={(e) => onUpdateSeries(s.id, { markerSymbol: e.target.value as MarkerSymbol })}
+                        className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded bg-white text-[11px]"
+                      >
+                        <option value="circle">Círculo</option>
+                        <option value="square">Quadrado</option>
+                        <option value="diamond">Losango</option>
+                        <option value="triangle-up">Triângulo</option>
+                        <option value="cross">Cruz</option>
+                        <option value="x">X</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-[#64748B]">Tam. marcador</label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={16}
+                        value={s.markerSize}
+                        onChange={(e) => onUpdateSeries(s.id, { markerSize: Number(e.target.value) })}
+                        className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px]"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {s.chartType === 'histogram' && (
+                  <div>
+                    <label className="text-[10px] text-[#64748B]">Número de bins ({s.histogramBins})</label>
+                    <input
+                      type="range"
+                      min={5}
+                      max={120}
+                      value={s.histogramBins}
+                      onChange={(e) => onUpdateSeries(s.id, { histogramBins: Number(e.target.value) })}
+                      className="w-full"
+                    />
+                  </div>
+                )}
+
+                {/* Unit scaling & rolling mean */}
+                <details className="pt-1 border-t border-slate-100">
+                  <summary className="text-[11px] text-[#0E7490] cursor-pointer select-none">
+                    Unidades (fator X/Y) e suavização
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <div>
+                        <label className="text-[10px] text-[#64748B]">Fator X (ex.: 0.002 ns)</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={s.xScale}
+                          onChange={(e) => onUpdateSeries(s.id, { xScale: Number(e.target.value) || 1 })}
+                          className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px] mono-data"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-[#64748B]">Fator Y (ex.: 0.1 nm)</label>
+                        <input
+                          type="number"
+                          step="any"
+                          value={s.yScale}
+                          onChange={(e) => onUpdateSeries(s.id, { yScale: Number(e.target.value) || 1 })}
+                          className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px] mono-data"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-[#64748B]">
+                        Média móvel (janela: {s.rollingWindow} {s.rollingWindow === 1 ? '— desligada' : 'pts'})
+                      </label>
+                      <input
+                        type="range"
+                        min={1}
+                        max={200}
+                        value={s.rollingWindow}
+                        onChange={(e) => onUpdateSeries(s.id, { rollingWindow: Number(e.target.value) })}
+                        className="w-full"
+                      />
+                    </div>
+                  </div>
+                </details>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+};
