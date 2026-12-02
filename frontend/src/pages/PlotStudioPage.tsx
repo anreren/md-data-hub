@@ -138,7 +138,9 @@ export const PlotStudioPage: React.FC = () => {
           setMissingNodeIds(proj.missing_node_ids);
           setProjName(proj.name);
           setProjDesc(proj.description);
-          setProjWsId(proj.workspace_id);
+          if (proj.my_role !== 'viewer') {
+            setProjWsId(proj.workspace_id);
+          }
         })
         .catch((err) => setError(err instanceof ApiError ? err.message : 'Erro ao carregar projeto'));
       return;
@@ -760,6 +762,11 @@ export const PlotStudioPage: React.FC = () => {
                     ))}
                 </select>
               </div>
+              {error && (
+                <div className="text-xs text-[#BE123C] bg-rose-50 border border-rose-200 rounded px-2.5 py-1.5">
+                  {error}
+                </div>
+              )}
             </div>
             <div className="flex justify-end gap-2">
               <button

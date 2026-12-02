@@ -224,39 +224,45 @@ def parse_tabular_file(
     if not data_lines:
         df = pl.DataFrame({name: [] for name in col_names})
     else:
-        # Normalize rows into tab-separated buffer for ultra-fast Polars parsing
-        if delimiter == "whitespace":
+        def _parse_normalized_lines(lines_to_parse: list[str], delim: str) -> pl.DataFrame:
             normalized_lines = []
-            for ln in data_lines:
-                parts = ln.split()
+            for ln in lines_to_parse:
+                parts = ln.split() if delim == "whitespace" else _split_line(ln, delim)
                 if len(parts) < num_cols:
                     parts.extend([""] * (num_cols - len(parts)))
                 elif len(parts) > num_cols:
                     parts = parts[:num_cols]
-                normalized_lines.append("\t".join(parts))
+                normalized_lines.append("\t".join(p.replace("\t", " ") for p in parts))
             buf = io.BytesIO("\n".join(normalized_lines).encode("utf-8"))
-            df = pl.read_csv(
+            return pl.read_csv(
                 buf,
                 separator="\t",
                 has_header=False,
                 new_columns=col_names,
+                quote_char=None,
                 infer_schema_length=min(10000, len(normalized_lines)),
                 ignore_errors=True,
                 truncate_ragged_lines=True,
             )
+
+        if delimiter == "whitespace":
+            df = _parse_normalized_lines(data_lines, "whitespace")
         else:
             sep_map = {"comma": ",", "semicolon": ";", "tab": "\t"}
             sep = sep_map[delimiter]
             buf = io.BytesIO("\n".join(data_lines).encode("utf-8"))
-            df = pl.read_csv(
-                buf,
-                separator=sep,
-                has_header=False,
-                new_columns=col_names,
-                infer_schema_length=min(10000, len(data_lines)),
-                ignore_errors=True,
-                truncate_ragged_lines=True,
-            )
+            try:
+                df = pl.read_csv(
+                    buf,
+                    separator=sep,
+                    has_header=False,
+                    new_columns=col_names,
+                    infer_schema_length=min(10000, len(data_lines)),
+                    ignore_errors=True,
+                    truncate_ragged_lines=True,
+                )
+            except pl.exceptions.PolarsError:
+                df = _parse_normalized_lines(data_lines, delimiter)
 
     saved_labels: dict[str, str] = cfg.get("column_labels") or {}
     return ParsedTabularFile(

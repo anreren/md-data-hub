@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, Layers, Plus, Trash2 } from 'lucide-react';
 import type {
   ChartType,
@@ -10,6 +10,48 @@ import type {
   SeriesConfig,
 } from '../../types';
 import { PALETTES } from './palettes';
+
+const NumericFactorInput: React.FC<{
+  value: number;
+  onCommit: (val: number) => void;
+}> = ({ value, onCommit }) => {
+  const [text, setText] = useState(String(value));
+
+  useEffect(() => {
+    const parsed = Number(text);
+    if (!Number.isFinite(parsed) || parsed !== value) {
+      setText(String(value));
+    }
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={text}
+      onChange={(e) => {
+        const raw = e.target.value.replace(',', '.');
+        setText(raw);
+        if (raw.trim() !== '' && !raw.endsWith('.') && raw !== '-') {
+          const n = Number(raw);
+          if (Number.isFinite(n) && n !== 0) {
+            onCommit(n);
+          }
+        }
+      }}
+      onBlur={() => {
+        const n = Number(text);
+        if (text.trim() === '' || !Number.isFinite(n) || n === 0) {
+          setText(String(value));
+        } else {
+          onCommit(n);
+          setText(String(n));
+        }
+      }}
+      className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px] mono-data"
+    />
+  );
+};
 
 interface Props {
   series: SeriesConfig[];
@@ -421,22 +463,16 @@ export const SeriesTab: React.FC<Props> = ({
                     <div className="grid grid-cols-2 gap-1.5">
                       <div>
                         <label className="text-[10px] text-[#64748B]">Fator X (ex.: 0.002 ns)</label>
-                        <input
-                          type="number"
-                          step="any"
+                        <NumericFactorInput
                           value={s.xScale}
-                          onChange={(e) => onUpdateSeries(s.id, { xScale: Number(e.target.value) || 1 })}
-                          className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px] mono-data"
+                          onCommit={(val) => onUpdateSeries(s.id, { xScale: val })}
                         />
                       </div>
                       <div>
                         <label className="text-[10px] text-[#64748B]">Fator Y (ex.: 0.1 nm)</label>
-                        <input
-                          type="number"
-                          step="any"
+                        <NumericFactorInput
                           value={s.yScale}
-                          onChange={(e) => onUpdateSeries(s.id, { yScale: Number(e.target.value) || 1 })}
-                          className="w-full px-1.5 py-1 border border-[#CBD5E1] rounded text-[11px] mono-data"
+                          onCommit={(val) => onUpdateSeries(s.id, { yScale: val })}
                         />
                       </div>
                     </div>

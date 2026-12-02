@@ -123,3 +123,68 @@ def test_gromacs_xvg_multiblock_and_bom_csv_and_headerless(app_client: TestClien
     csv_stats = app_client.get(f"/api/nodes/{csv_node['id']}/table/stats").json()
     assert [c["key"] for c in csv_stats["columns"]] == ["Residuo", "RMSF"]
     assert csv_stats["total_rows"] == 2
+
+
+def test_review_regressions_nan_quotes_ragged_unicode_export_and_parent_validation(app_client: TestClient):
+    me = login_as(app_client, "admin", "admin123").json()
+    home = me["home_workspace_id"]
+
+    # 1. NaN / Inf values must not crash JSON serialization in /table
+    nan_dat = b"#Frame RMSD\n1 0.5\n2 NaN\n3 inf\n4 -inf\n"
+    nan_node = app_client.post(
+        f"/api/workspaces/{home}/upload",
+        files=[("files", ("rmsd_\u0394G.dat", nan_dat, "text/plain"))],
+    ).json()[0]
+    rows_res = app_client.get(f"/api/nodes/{nan_node['id']}/table", params={"page": 1, "page_size": 10})
+    assert rows_res.status_code == 200
+    assert rows_res.json()["rows"][1]["RMSD"] is None
+    assert rows_res.json()["rows"][2]["RMSD"] is None
+
+    # 2. Export with non-Latin-1 filename (e.g. ΔG) must succeed (RFC 5987 Content-Disposition)
+    exp_res = app_client.get(f"/api/nodes/{nan_node['id']}/table/export", params={"fmt": "csv"})
+    assert exp_res.status_code == 200
+    assert "filename*=UTF-8''" in exp_res.headers.get("content-disposition", "")
+
+    # 3. Unmatched quotes in .dat and ragged CSV rows must parse without HTTP 500
+    quoted_dat = b'#Frame RMSD Note\n1 0.5 "unclosed\n2 1.2 ok\n'
+    q_node = app_client.post(
+        f"/api/workspaces/{home}/upload",
+        files=[("files", ("quoted.dat", quoted_dat, "text/plain"))],
+    ).json()[0]
+    assert app_client.get(f"/api/nodes/{q_node['id']}/table/stats").status_code == 200
+
+    ragged_csv = b'A,B\n1,2,3,4\n5,"unclosed\n'
+    r_node = app_client.post(
+        f"/api/workspaces/{home}/upload",
+        files=[("files", ("ragged.csv", ragged_csv, "text/csv"))],
+    ).json()[0]
+    r_res = app_client.get(f"/api/nodes/{r_node['id']}/table/stats")
+    assert r_res.status_code == 200
+    assert r_res.json()["total_rows"] == 2
+
+    # 4. Cross-workspace target_parent_id injection in save-copy must be rejected (400)
+    app_client.post(
+        "/api/users",
+        json={"username": "victim", "display_name": "Victim", "password": "pw1234", "role": "user"},
+    )
+    app_client.post("/api/auth/logout")
+    v_me = login_as(app_client, "victim", "pw1234").json()
+    v_folder = app_client.post(
+        f"/api/workspaces/{v_me['home_workspace_id']}/folders", json={"name": "PrivateDir"}
+    ).json()
+
+    app_client.post("/api/auth/logout")
+    login_as(app_client, "admin", "admin123")
+    inject_res = app_client.post(
+        f"/api/nodes/{nan_node['id']}/table/save-copy",
+        json={
+            "filename": "injected.csv",
+            "format": "csv",
+            "target_workspace_id": home,
+            "target_parent_id": v_folder["id"],
+            "columns": ["Frame", "RMSD"],
+            "rows": [[1, 0.5]],
+        },
+    )
+    assert inject_res.status_code == 400
+

@@ -22,14 +22,14 @@ if [ ! -x ".venv/bin/python" ]; then
   fi
 fi
 
-if [ ! -f ".venv/.deps_installed" ]; then
+if [ ! -f ".venv/.deps_installed_unix" ]; then
   echo "[MD Data Hub] Instalando dependencias Python..."
   if command -v uv >/dev/null 2>&1; then
     uv pip install --python .venv/bin/python -r backend/requirements.txt
   else
     .venv/bin/python -m pip install -r backend/requirements.txt
   fi
-  touch ".venv/.deps_installed"
+  touch ".venv/.deps_installed_unix"
 fi
 
 export PYTHONPATH="backend"

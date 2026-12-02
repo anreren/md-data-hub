@@ -172,3 +172,18 @@ def test_folder_upload_path_traversal_duplicates_search_and_zip(app_client: Test
     assert del_res.status_code == 200
     root_items = app_client.get(f"/api/workspaces/{home}/nodes").json()["items"]
     assert len(root_items) == 0
+
+
+def test_copy_folder_into_self_descendant_rejected(app_client: TestClient):
+    me = login_as(app_client, "admin", "admin123").json()
+    home = me["home_workspace_id"]
+    parent = app_client.post(f"/api/workspaces/{home}/folders", json={"name": "Parent"}).json()
+    child = app_client.post(
+        f"/api/workspaces/{home}/folders", json={"name": "Child", "parent_id": parent["id"]}
+    ).json()
+    bad_copy = app_client.post(
+        f"/api/nodes/{parent['id']}/copy",
+        json={"target_workspace_id": home, "target_parent_id": child["id"]},
+    )
+    assert bad_copy.status_code == 400
+

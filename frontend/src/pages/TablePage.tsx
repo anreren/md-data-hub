@@ -36,6 +36,26 @@ function formatNum(val: unknown, fmt: NumFormat): string {
   return val.toFixed(Number(fmt));
 }
 
+async function copyToClipboard(text: string): Promise<void> {
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.left = '-9999px';
+  textarea.style.top = '0';
+  document.body.appendChild(textarea);
+  textarea.focus();
+  textarea.select();
+  try {
+    document.execCommand('copy');
+  } finally {
+    textarea.remove();
+  }
+}
+
 export const TablePage: React.FC = () => {
   const { nodeId } = useParams();
   const navigate = useNavigate();
@@ -133,17 +153,29 @@ export const TablePage: React.FC = () => {
   const enterEditMode = async () => {
     if (!stats) return;
     setLoading(true);
+    setError(null);
     try {
-      const all = await api.getTableRows(nid, {
-        page: 1,
-        page_size: Math.min(stats.total_rows || 1, 5000),
-        block_index: blockIndex,
-      });
-      setEditRows(all.rows.map((r) => ({ ...r })));
+      const chunkSize = 5000;
+      const total = stats.total_rows || 0;
+      const pagesNeeded = Math.max(1, Math.ceil(total / chunkSize));
+      const allRows: Record<string, unknown>[] = [];
+      for (let p = 1; p <= pagesNeeded; p++) {
+        const res = await api.getTableRows(nid, {
+          page: p,
+          page_size: chunkSize,
+          block_index: blockIndex,
+        });
+        for (const row of res.rows) {
+          allRows.push({ ...row });
+        }
+      }
+      setEditRows(allRows);
       setEditMode(true);
       const stem = stats.name.includes('.') ? stats.name.slice(0, stats.name.lastIndexOf('.')) : stats.name;
       setCopyFilename(`${stem}_editado.csv`);
-      showToast('Modo edição ativo. Ao salvar, será criada uma nova cópia preservando o arquivo original.');
+      showToast(
+        `Modo edição ativo (${allRows.length.toLocaleString('pt-BR')} linhas carregadas). Ao salvar, será criada uma nova cópia.`
+      );
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Erro ao entrar no modo edição');
     } finally {
@@ -154,6 +186,7 @@ export const TablePage: React.FC = () => {
   const handleSaveCopy = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stats) return;
+    gridApiRef.current?.stopEditing();
     try {
       const colKeys = stats.columns.map((c) => c.key);
       const colHeaders = stats.columns.map((c) => c.label);
@@ -208,7 +241,7 @@ export const TablePage: React.FC = () => {
       const body = targetRows
         .map((row) => keys.map((k) => (row[k] === null || row[k] === undefined ? '' : String(row[k]))).join('\t'))
         .join('\n');
-      await navigator.clipboard.writeText(`${header}\n${body}`);
+      await copyToClipboard(`${header}\n${body}`);
       showToast(`${targetRows.length} linha(s) copiada(s) para colar no Excel.`);
     },
     [stats]
@@ -235,7 +268,7 @@ export const TablePage: React.FC = () => {
           const val = rowNode?.data?.[colId];
           if (val !== undefined && val !== null) {
             e.preventDefault();
-            await navigator.clipboard.writeText(String(val));
+            await copyToClipboard(String(val));
             showToast('Célula copiada.');
           }
         }
@@ -579,6 +612,7 @@ export const TablePage: React.FC = () => {
         <div className="w-full h-full border border-[#DCE3EB] rounded-md overflow-hidden bg-white">
           <AgGridReact
             theme={themeQuartz}
+            suppressFieldDotNotation={true}
             rowData={editMode ? editRows : rows}
             columnDefs={colDefs}
             rowSelection={{ mode: 'multiRow', checkboxes: false, headerCheckbox: false, enableClickSelection: true }}

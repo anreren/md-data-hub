@@ -1,7 +1,9 @@
 import csv
 import io
 import json
+import math
 from typing import Any, Literal
+from urllib.parse import quote
 import polars as pl
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -11,7 +13,13 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import Node, User
 from app.permissions import require_node_access, require_workspace_access
-from app.routers.files import _build_workspace_path_map, _find_sibling, _serialize_node, _validate_segment
+from app.routers.files import (
+    _build_workspace_path_map,
+    _find_sibling,
+    _serialize_node,
+    _validate_parent_folder,
+    _validate_segment,
+)
 from app.security import get_current_user
 from app.services.tabular import compute_column_stats, parse_tabular_file
 from app.storage import get_blob_path, save_blob_bytes
@@ -115,6 +123,10 @@ def get_table_rows(
 
     offset = (page - 1) * page_size
     page_df = df.slice(offset, page_size)
+    safe_rows = [
+        {k: (None if isinstance(v, float) and not math.isfinite(v) else v) for k, v in row.items()}
+        for row in page_df.to_dicts()
+    ]
 
     return {
         "node_id": node.id,
@@ -122,7 +134,7 @@ def get_table_rows(
         "page_size": page_size,
         "total_rows": filtered_total,
         "columns": [{"key": c, "label": parsed.column_labels.get(c, c)} for c in df.columns],
-        "rows": page_df.to_dicts(),
+        "rows": safe_rows,
     }
 
 
@@ -163,6 +175,7 @@ def save_table_copy(
     target_ws_id = payload.target_workspace_id or source_node.workspace_id
     target_parent_id = payload.target_parent_id if payload.target_workspace_id is not None else source_node.parent_id
     require_workspace_access(db, user, target_ws_id, min_role="editor")
+    _validate_parent_folder(db, target_ws_id, target_parent_id)
 
     if len(payload.rows) > MAX_EDIT_ROWS:
         raise HTTPException(
@@ -228,9 +241,14 @@ def export_table(
     sep = "," if fmt == "csv" else "\t"
     content = df.write_csv(separator=sep).encode("utf-8")
     stem = node.name.rsplit(".", 1)[0] if "." in node.name else node.name
+    full_name = f"{stem}.{fmt}"
+    ascii_fallback = full_name.encode("ascii", "ignore").decode("ascii").replace('"', "_") or f"tabela.{fmt}"
+    encoded_utf8 = quote(full_name)
     media = "text/csv" if fmt == "csv" else "text/tab-separated-values"
     return StreamingResponse(
         io.BytesIO(content),
         media_type=media,
-        headers={"Content-Disposition": f'attachment; filename="{stem}.{fmt}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{encoded_utf8}'
+        },
     )

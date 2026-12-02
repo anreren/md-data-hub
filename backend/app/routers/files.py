@@ -169,7 +169,9 @@ def _collect_subtree_nodes(db: Session, root: Node) -> list[Node]:
     queue = [root.id]
     while queue:
         pid = queue.pop(0)
-        children = db.scalars(select(Node).where(Node.parent_id == pid)).all()
+        children = db.scalars(
+            select(Node).where(Node.workspace_id == root.workspace_id, Node.parent_id == pid)
+        ).all()
         for child in children:
             result.append(child)
             if child.node_type == "folder":
@@ -461,6 +463,18 @@ def copy_node(
     source, _, _ = require_node_access(db, user, node_id, min_role="viewer")
     require_workspace_access(db, user, payload.target_workspace_id, min_role="editor")
     _validate_parent_folder(db, payload.target_workspace_id, payload.target_parent_id)
+
+    if (
+        source.node_type == "folder"
+        and payload.target_workspace_id == source.workspace_id
+        and payload.target_parent_id is not None
+    ):
+        subtree_ids = {n.id for n in _collect_subtree_nodes(db, source)}
+        if payload.target_parent_id in subtree_ids:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Nao e possivel copiar uma pasta para dentro de si mesma",
+            )
 
     def _clone(src: Node, dst_parent_id: int | None, preferred_name: str) -> Node:
         final_name = preferred_name
