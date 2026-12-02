@@ -2,6 +2,8 @@ from functools import lru_cache
 from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+
 
 class Settings(BaseSettings):
     host: str = "0.0.0.0"
@@ -15,14 +17,15 @@ class Settings(BaseSettings):
     max_upload_mb: int = 500
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(PROJECT_ROOT / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
 
     @property
     def data_path(self) -> Path:
-        return Path(self.data_dir).resolve()
+        p = Path(self.data_dir)
+        return p.resolve() if p.is_absolute() else (PROJECT_ROOT / p).resolve()
 
     @property
     def db_path(self) -> Path:
